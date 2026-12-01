@@ -525,6 +525,44 @@ def test_what_both_passes_report_is_one_finding_ranked_ahead():
     assert by_line[5].confidence == 0.8 and by_line[6].confidence == 0.6
 
 
+FIVE_LINES = ("diff --git a/app/m.py b/app/m.py\n--- a/app/m.py\n+++ b/app/m.py\n@@ -1,1 +1,6 @@\n def f():\n"
+              + "".join(f"+    v{i} = compute({i})\n" for i in range(1, 6)))
+FOUR_MEDIUM_TITLES = ("Wrong argument A", "Wrong argument B", "Wrong argument C", "Off by one in index")
+
+
+def medium_on(i, title):
+    return {"file": "app/m.py", "code": f"v{i} = compute({i})", "line": i + 1, "severity": "medium",
+            "category": "bug", "title": title, "detail": f"Concrete failure on line {i + 1}."}
+
+
+def run_four_medium(model, policy):
+    return review(title="t", description="d", files=parse_diff(FIVE_LINES), policy=policy, model=model)
+
+
+@pytest.mark.parametrize("agreed_on", [4, 1])
+def test_the_per_file_cap_keeps_what_both_passes_report(agreed_on):
+    # Wherever the general pass listed it, the finding both passes reported is
+    # one of the few kept for the file, ahead of the others of its severity.
+    general = answer(findings=[medium_on(i, title) for i, title in enumerate(FOUR_MEDIUM_TITLES, 1)])
+    result = run_four_medium(FakeModel(general, logic_answer(medium_on(agreed_on, "Index stops one short"))), LOGIC)
+    kept = [(f.line_start, f.confidence) for f in result.findings]
+    others = [(i + 1, 0.6) for i in (1, 2, 3, 4) if i != agreed_on]
+    assert kept == [(agreed_on + 1, 0.8)] + others[:2]
+
+
+def test_the_per_file_cap_keeps_the_first_few_when_no_finding_stands_out():
+    general = answer(findings=[medium_on(i, title) for i, title in enumerate(FOUR_MEDIUM_TITLES, 1)])
+    result = run_four_medium(FakeModel(general), parse_policy(None))
+    assert [f.title for f in result.findings] == list(FOUR_MEDIUM_TITLES[:3])
+
+
+def test_agreement_doesnt_rank_a_finding_above_a_more_severe_one():
+    general = answer(findings=[dict(medium_on(i, title), severity="high") for i, title in enumerate(FOUR_MEDIUM_TITLES[:3], 1)]
+                     + [dict(medium_on(4, FOUR_MEDIUM_TITLES[3]), severity="low")])
+    result = run_four_medium(FakeModel(general, logic_answer(dict(medium_on(4, "Index stops one short"), severity="low"))), LOGIC)
+    assert [(f.line_start, f.severity) for f in result.findings] == [(2, "high"), (3, "high"), (4, "high")]
+
+
 def test_one_pass_saying_a_thing_twice_is_not_agreement():
     first = json.loads(answer())["findings"][0]
     repeated = dict(first, title="Query built from a string")

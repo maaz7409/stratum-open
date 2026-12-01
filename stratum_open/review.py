@@ -568,7 +568,10 @@ def _fewer(findings: list[Finding]) -> list[Finding]:
     most severe first. The copy kept is the one `findings.dedupe` would keep:
     the most severe, then anchored, then confident, then the earliest line.
     Keeping the earliest line alone let a milder copy demote a critical one,
-    and an unplaced copy take the inline comment from an anchored one."""
+    and an unplaced copy take the inline comment from an anchored one. Within
+    a severity the more confident go first, as `findings.rank` orders them,
+    so the cut keeps a finding both passes reported over one only a single
+    pass did."""
     from stratum_open.findings import severity_rank, slug
 
     groups: dict[tuple[str, str], list[Finding]] = {}
@@ -582,7 +585,7 @@ def _fewer(findings: list[Finding]) -> list[Finding]:
             kept.detail += " The same applies to line" + ("s " if len(others) > 1 else " ") + ", ".join(map(str, others)) + "."
         merged.append(kept)
     by_file: dict[str, list[Finding]] = {}
-    for finding in sorted(merged, key=lambda f: -severity_rank(f.severity)):
+    for finding in sorted(merged, key=lambda f: (-severity_rank(f.severity), -f.confidence)):
         by_file.setdefault(finding.path, []).append(finding)
     return [f for kept in by_file.values() for f in kept[:MAX_FINDINGS_PER_FILE]]
 
