@@ -19,8 +19,13 @@ AREAS: dict[str, tuple[str, ...]] = {
     "workflow": (".github/workflows", ".gitlab-ci", ".circleci", "jenkinsfile", "/ci/", "/ci.", "pipeline", "pipelines",
                  "deploy", "deployment", "deployments"),
     "dependency": ("package.json", "package-lock", "requirements", "poetry.lock", "pyproject"),
-    "tests": ("/test", "_test", "test_", ".test.", ".spec."),  # not latest.py or attestation.py
 }
+
+# A test file or folder, which areas() calls the "tests" area and triage counts
+# as tests. It names a whole folder or file name, so latest_release.py,
+# contest_entries.py and src/testimonials/ aren't tests, as substrings like
+# "test_" or "/test" would make them.
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)(/|$)|(^|/)test_[^/]+$|_test\.\w+$|\.(test|spec)\.\w+$")
 
 # The words of a path: runs of letters or of digits, split where camelCase
 # starts a new word (OAuth2Client.java: o, auth, 2, client, java).
@@ -42,8 +47,12 @@ CODE_EXTENSIONS = (".py", ".ts", ".tsx", ".js", ".jsx", ".sql", ".yml", ".yaml")
 def areas(path: str) -> list[str]:
     lowered = "/" + path.lower().lstrip("/")
     words = {word.lower() for word in _WORD.findall(path)}
-    return [name for name, markers in AREAS.items()
-            if any(marker in words if marker.isalpha() else marker in lowered for marker in markers)]
+    found = [name for name, markers in AREAS.items()
+             if any(marker in words if marker.isalpha() else marker in lowered for marker in markers)]
+    # Last, so a test of an auth path is still explained as auth.
+    if TEST_PATH.search(lowered):
+        found.append("tests")
+    return found
 
 
 def why_it_matters(path: str, found: list[str]) -> str:

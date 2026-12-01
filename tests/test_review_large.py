@@ -74,6 +74,18 @@ def test_areas_come_from_the_path():
     assert areas.generated("rebuild/tool.py") == ""
 
 
+def test_a_test_marker_names_a_whole_test_file_or_folder():
+    # The same paths triage counts as tests (#246): not a "test_" or "/test" inside a longer name.
+    for path in ("src/latest_release.py", "fastest_route.py", "app/contest_entries.py", "greatest_hits.py",
+                 "attest_build.py", "src/testimonials/Card.tsx", "docs/testing-guide.md"):
+        assert areas.areas(path) == [], path
+    for path in ("tests/test_users.py", "test/unit.js", "test_users.py", "pkg/users_test.go", "lib/foo_test.rb",
+                 "src/app.spec.ts", "web/Button.test.tsx", "src/__tests__/a.js", "spec/lib/parser_spec.rb",
+                 "Tests/AppTests.swift"):
+        assert areas.areas(path) == ["tests"], path
+    assert areas.areas("tests/test_auth.py") == ["auth", "tests"]  # still last, after the area it tests
+
+
 def test_a_word_marker_matches_only_a_whole_word_of_the_path():
     for path in ("docs/privacy-policy.md", "tokenizer.py", "design-tokens.css", "author.py", "viewmodels/user.py",
                  "mysql_client.py", "composer.json"):

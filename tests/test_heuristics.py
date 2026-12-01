@@ -29,6 +29,9 @@ def test_tests_that_lose_more_than_they_gain():
     assert rules(diff("tests/test_users.py", ["pass"], ["assert a", "assert b"])) == ["heuristic/tests-weakened"]
     assert rules(diff("tests/test_users.py", ["assert a", "assert b"], ["pass"])) == []
     assert rules(diff("latest.py", [], ["x = 1", "y = 2"])) == []  # not a test file
+    # "test_" or "/test" inside a longer name doesn't make it a test file (#246).
+    for path in ("src/latest_release.py", "app/contest_entries.py", "src/testimonials/card.py", "docs/testing-guide.md"):
+        assert rules(diff(path, [], ["x = 1", "y = 2"])) == [], path
 
 
 def test_a_breaking_change_is_read_from_the_pr_text_not_the_code():
