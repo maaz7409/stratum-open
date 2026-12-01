@@ -220,3 +220,15 @@ def test_a_finding_on_a_blank_line_is_kept_until_the_model_reads_its_file_again(
     short = parse_diff(DIFF.replace("@@ -1,4 +1,6 @@", "@@ -1,1 +1,2 @@").split("\n\n def get_user")[0] + "\n")
     assert not short[0].can_comment(3)
     assert carry(prior, short, set(), set()) == ([], {finding.fingerprint: changed})
+
+    # A range of blank lines is checked whole: code on its last line, or a last
+    # line that can no longer take a comment, is a change too.
+    two = DIFF.replace("\n\n def get_user", "\n\n\n def get_user").replace("@@ -1,4 +1,6 @@", "@@ -1,5 +1,7 @@")
+    wide = [dict(prior[0], line_end=4, snippet="\n")]
+    assert [(f.line_start, f.line_end) for f in carry(wide, parse_diff(two), set(), set())[0]] == [(3, 4)]
+    filled4 = parse_diff(two.replace("\n\n\n def get_user", "\n\n+x = 1\n def get_user").replace("@@ -1,5 +1,7 @@", "@@ -1,4 +1,7 @@"))
+    assert filled4[0].snippet(3, 4) == "\nx = 1"
+    assert carry(wide, filled4, set(), set()) == ([], {finding.fingerprint: changed})
+    ends = parse_diff(DIFF.split("@@")[0] + "@@ -1,2 +1,3 @@\n import sqlite3\n+import requests\n \n")
+    assert ends[0].can_comment(3) and not ends[0].can_comment(3, 4)
+    assert carry(wide, ends, set(), set()) == ([], {finding.fingerprint: changed})
