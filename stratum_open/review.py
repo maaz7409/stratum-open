@@ -565,7 +565,10 @@ def not_a_defect(title: str, category: str) -> bool:
 def _fewer(findings: list[Finding]) -> list[Finding]:
     """A small model repeats one vague worry down a file. One finding per
     title per file (naming the other lines), and at most a few per file,
-    most severe first."""
+    most severe first. The copy kept is the one `findings.dedupe` would keep:
+    the most severe, then anchored, then confident, then the earliest line.
+    Keeping the earliest line alone let a milder copy demote a critical one,
+    and an unplaced copy take the inline comment from an anchored one."""
     from stratum_open.findings import severity_rank, slug
 
     groups: dict[tuple[str, str], list[Finding]] = {}
@@ -573,12 +576,11 @@ def _fewer(findings: list[Finding]) -> list[Finding]:
         groups.setdefault((finding.path, slug(finding.title)), []).append(finding)
     merged = []
     for group in groups.values():
-        group.sort(key=lambda f: f.line_start or 0)
-        first = group[0]
-        others = sorted({f.line_start for f in group[1:] if f.line_start and f.line_start != first.line_start})
+        kept = min(group, key=lambda f: (-severity_rank(f.severity), not f.anchored, -f.confidence, f.line_start or 0))
+        others = sorted({f.line_start for f in group if f.line_start and f.line_start != kept.line_start})
         if others:
-            first.detail += " The same applies to line" + ("s " if len(others) > 1 else " ") + ", ".join(map(str, others)) + "."
-        merged.append(first)
+            kept.detail += " The same applies to line" + ("s " if len(others) > 1 else " ") + ", ".join(map(str, others)) + "."
+        merged.append(kept)
     by_file: dict[str, list[Finding]] = {}
     for finding in sorted(merged, key=lambda f: -severity_rank(f.severity)):
         by_file.setdefault(finding.path, []).append(finding)
