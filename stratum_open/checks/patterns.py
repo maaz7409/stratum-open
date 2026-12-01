@@ -431,6 +431,13 @@ _F_PREFIX = re.compile(r"(?<![\w])(?:[rRbB]?[fF]|[fF][rRbB]|\$@?|@\$)$")
 _AFTER = re.compile(r"""^\s*(?:%\s*[\w(\[]|\.\s*format\s*\(|\+\s*[^\s"'`])""")
 _BEFORE = re.compile(r"""[\w)\]]\s*\+\s*$""")
 _FORMAT_CALL = re.compile(r"(?:Sprintf|String\.format|string\.Format|format)\s*\(\s*$")
+# A tag that sends a template's values as bind parameters, not as text: sql`...${id}` (postgres.js,
+# @vercel/postgres, slonik, drizzle), SQL`...` (sql-template-strings) and Prisma's $queryRaw`...`,
+# with or without TypeScript type arguments ($queryRaw<User[]>`...`, one level of nesting). Only these:
+# dedent`...` and String.raw`...` build a plain string, and $queryRawUnsafe(`...`) and sql.unsafe(`...`)
+# are calls, so `${` in them still counts. The type arguments end at a `<` or `>` they can't pair, so
+# a line of `sql<sql<...` doesn't send each try to the end of the line.
+_SQL_TAG = re.compile(r"(?<![\w$])(?:sql|SQL|\$queryRaw|\$executeRaw)(?:\s*<(?:[^`<>]|<[^`<>]*>)*>)?\s*$")
 
 
 def _sql(path: str, number: int, text: str, ext: str) -> list[Finding]:
@@ -440,7 +447,7 @@ def _sql(path: str, number: int, text: str, ext: str) -> list[Finding]:
         before, after = text[:start], text[end:]
         interpolated = (
             (_F_PREFIX.search(before) and "{" in body)
-            or (quote in ('"', "`", '"""') and "${" in body)
+            or (quote in ('"', "`", '"""') and "${" in body and not (quote == "`" and _SQL_TAG.search(before)))
             or (ext == ".rb" and quote == '"' and "#{" in body)
             or (ext == ".php" and quote == '"' and re.search(r"\$[A-Za-z_]", body))
         )

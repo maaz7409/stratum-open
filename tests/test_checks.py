@@ -343,6 +343,14 @@ def test_a_secret_in_a_docstring_is_still_found():
     ("db.py", 'cur.execute("DELETE FROM users WHERE id = " + user_id)'),
     ("db.py", 'query = "UPDATE users SET name = \'{}\'".format(name)'),
     ("db.js", "db.query(`SELECT * FROM users WHERE id = ${req.params.id}`);"),
+    # The escape hatches are calls, not tags, and dedent`` and String.raw`` only build a string.
+    ("db.ts", "await prisma.$queryRawUnsafe(`SELECT * FROM users WHERE id = ${id}`)"),
+    ("db.ts", "await sql.unsafe(`SELECT * FROM users WHERE id = ${id}`)"),
+    ("db.ts", "await db.query(dedent`SELECT * FROM users WHERE id = ${id}`)"),
+    ("db.ts", "await db.query(String.raw`SELECT * FROM users WHERE id = ${id}`)"),
+    ("db.ts", "await db.query(mysql`SELECT * FROM users WHERE id = ${id}`)"),
+    # A tagged query joined to more text is still built from strings.
+    ("db.ts", "await db.query(sql`SELECT * FROM users WHERE id = ${id}` + filter)"),
     ("db.go", 'db.Query(fmt.Sprintf("SELECT * FROM users WHERE name = \'%s\'", name))'),
 ])
 def test_sql_built_from_strings_is_high(path, line):
@@ -352,6 +360,15 @@ def test_sql_built_from_strings_is_high(path, line):
 @pytest.mark.parametrize("path,line", [
     ("db.py", 'cur.execute("SELECT * FROM users WHERE id = %s", (user_id,))'),
     ("db.py", 'cur.execute("SELECT * FROM users WHERE id = ?", [user_id])'),
+    # A SQL tag sends the template's values as bind parameters.
+    ("db.ts", "const a = await sql`SELECT * FROM users WHERE id = ${id}`;"),
+    ("db.ts", "const b = await prisma.$queryRaw`SELECT * FROM users WHERE email = ${email}`;"),
+    ("db.ts", "const b = await prisma.$queryRaw<User[]>`SELECT * FROM users WHERE email = ${email}`;"),
+    ("db.ts", "const c = await sql<Array<{ id: number }>>`SELECT id FROM users WHERE name = ${name}`;"),
+    ("db.ts", "await prisma.$executeRaw`DELETE FROM users WHERE id = ${id}`;"),
+    ("db.ts", "await db.execute(sql`UPDATE users SET name = ${name} WHERE id = ${id}`);"),
+    ("db.ts", "await db.query(SQL`SELECT * FROM users WHERE id = ${id}`);"),
+    ("db.ts", "const q = Prisma.sql`SELECT * FROM users WHERE id = ${id}`;"),
     ("db.py", 'print(f"Select a file from {folder}")'),
     ("db.py", 'log.info(f"Deleted from {table}: {count} rows")'),
     ("tests/test_db.py", 'cur.execute(f"SELECT * FROM users WHERE id = {user_id}")'),
