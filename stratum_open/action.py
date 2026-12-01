@@ -138,13 +138,15 @@ def _run(env: Mapping[str, str], event_name: str, payload: dict, gh: GitHub, loa
         done = handle(ctx, event_name, payload)
         print(f"Command: {done or 'none in this comment'}")
     elif event_name == "workflow_run":
-        # CI finished: sort the PR again with its result. Same head, so the
+        # CI finished: sort the PR again with its result, and only at the
+        # run's commit (`at`): a push since then is the new commit's own
+        # review to start, and its CI is still to come. At the same head the
         # model reads only files the last review couldn't (usually none). The
         # skip settings apply here too; review.events doesn't, since this isn't
         # a PR event. A PR from a fork isn't named in the event, so it's found
         # by the run's commit, fork and branch, and re-sorted only if Stratum
-        # has reviewed that commit, and only at that commit (`at`): a push
-        # since then is the new commit's own review to start.
+        # has reviewed that commit. An event with no commit in it re-sorts a
+        # named PR at whatever its head is.
         run = payload.get("workflow_run") or {}
         named = [ref["number"] for ref in run.get("pull_requests") or [] if isinstance(ref, dict) and ref.get("number")]
         for pull in [gh.pull(number) for number in named] if named else _run_pulls(gh, run):
@@ -152,7 +154,7 @@ def _run(env: Mapping[str, str], event_name: str, payload: dict, gh: GitHub, loa
             if reason:
                 print(f"PR #{pull['number']}: {reason}")
                 continue
-            outcome = review_pull(ctx, pull["number"], at="" if named else pull["head"]["sha"])
+            outcome = review_pull(ctx, pull["number"], at=(run.get("head_sha") or "") if named else pull["head"]["sha"])
             if outcome.status == "superseded":
                 print(f"PR #{outcome.number}: {outcome.note}, so its own review sorts it.")
             else:

@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from fakes import FakeGitHub, FakeModel
-from test_runner import DIFF, model_answer
+from test_runner import DIFF, FIXED, model_answer
 
 from stratum_open import action
 from stratum_open.github import publish
@@ -680,6 +680,45 @@ def test_a_push_just_after_the_check_is_left_to_its_own_review(tmp_path, monkeyp
     assert run(tmp_path, monkeypatch, "workflow_run", fork_ci(gh), gh, model) == 0
     assert "PR #7: a newer commit arrived, so its own review sorts it." in capsys.readouterr().out
     assert summary_of(gh) == before and len(gh.reviews) == reviews and len(gh.checks) == checks and model.prompts == []
+
+
+def branch_ci(gh, number=7, sha=None):
+    """CI finishing on PR `number` from a branch of this repository: GitHub names the PR, and the run's commit is `sha`."""
+    head = gh.pulls[number]["head"]
+    sha = sha or head["sha"]
+    run = {"event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": sha, "head_branch": head["ref"],
+           "head_repository": {"full_name": head["repo"]["full_name"]},
+           "pull_requests": [{"number": number, "head": {"sha": sha, "ref": head["ref"]}}]}
+    return {"action": "completed", "repository": {"default_branch": "main"}, "workflow_run": run}
+
+
+def test_ci_finishing_on_an_older_commit_of_a_named_pr_is_left_to_the_new_commits_review(tmp_path, monkeypatch, capsys):
+    """#245: the author pushed B while CI for A was running. CI for A finishing doesn't review B: B's own event does,
+    and it would be sorted here with CI that isn't the run's."""
+    gh = on_a_fork(FakeGitHub(diff=DIFF, ci=CI.HELD), repo="acme/widget", branch="feature")
+    run(tmp_path, monkeypatch, "pull_request_target", pr_payload(), gh)
+    old = gh.pulls[7]["head"]["sha"]
+    gh.move_head(7, "b" * 40, FIXED)
+    gh.ci = CI.PASSED
+    before, reviews, checks, labels, model = summary_of(gh), len(gh.reviews), len(gh.checks), list(gh.labels[7]), FakeModel(model_answer())
+    capsys.readouterr()
+    assert run(tmp_path, monkeypatch, "workflow_run", branch_ci(gh, sha=old), gh, model) == 0
+    assert "PR #7: a newer commit arrived, so its own review sorts it." in capsys.readouterr().out
+    assert summary_of(gh) == before and publish.State.decode(summary_of(gh)).head == old
+    assert len(gh.reviews) == reviews and len(gh.checks) == checks and gh.labels[7] == labels and model.prompts == []
+
+
+def test_ci_finishing_on_a_named_prs_head_re_sorts_it_with_no_model_call(tmp_path, monkeypatch, capsys):
+    gh = on_a_fork(FakeGitHub(diff=DIFF, ci=CI.HELD), repo="acme/widget", branch="feature")
+    run(tmp_path, monkeypatch, "pull_request_target", pr_payload(), gh)
+    assert HELD in summary_of(gh)
+    gh.ci = CI.PASSED
+    model = FakeModel(model_answer())
+    capsys.readouterr()
+    assert run(tmp_path, monkeypatch, "workflow_run", branch_ci(gh), gh, model) == 0
+    assert "PR #7: re-sorted as needs_work" in capsys.readouterr().out
+    assert HELD not in summary_of(gh) and "In its favour: CI passes." in summary_of(gh)
+    assert model.prompts == []  # the same commit: the model read it all last time
 
 
 def test_the_runners_cpu_gets_small_calls_unless_the_policy_says_otherwise():
