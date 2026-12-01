@@ -6,7 +6,7 @@ import time
 import pytest
 from fakes import FakeModel
 
-from stratum_open import areas
+from stratum_open import areas, triage
 from stratum_open.diff import parse_diff
 from stratum_open.engine import analyze
 from stratum_open.github import publish
@@ -84,6 +84,16 @@ def test_a_test_marker_names_a_whole_test_file_or_folder():
                  "Tests/AppTests.swift"):
         assert areas.areas(path) == ["tests"], path
     assert areas.areas("tests/test_auth.py") == ["auth", "tests"]  # still last, after the area it tests
+
+
+def test_a_file_in_a_spec_folder_is_a_test_only_when_named_like_one():
+    # A spec/ folder can hold specifications, not tests, and shrinking one isn't lost coverage.
+    for path in ("spec/openapi.yaml", "docs/spec/api.md", "spec/README.md", "protocol/spec/v2.proto"):
+        assert areas.areas(path) == [], path
+    for path in ("spec/lib/parser_spec.rb", "spec/parser_spec.rb", "spec/models/user_spec.rb", "spec/app.spec.ts"):
+        assert "tests" in areas.areas(path), path
+    # Triage still counts every file in a spec/ folder as a test, as it did before #246.
+    assert triage.is_test("spec/spec_helper.rb") and triage.is_test("spec/openapi.yaml")
 
 
 def test_a_word_marker_matches_only_a_whole_word_of_the_path():

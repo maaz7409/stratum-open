@@ -32,6 +32,10 @@ def test_tests_that_lose_more_than_they_gain():
     # "test_" or "/test" inside a longer name doesn't make it a test file (#246).
     for path in ("src/latest_release.py", "app/contest_entries.py", "src/testimonials/card.py", "docs/testing-guide.md"):
         assert rules(diff(path, [], ["x = 1", "y = 2"])) == [], path
+    # Nor is a specification in a spec/ folder, while a spec file there still is.
+    for path in ("spec/openapi.yaml", "docs/spec/api.md", "spec/README.md"):
+        assert rules(diff(path, [], ["x = 1", "y = 2"])) == [], path
+    assert rules(diff("spec/lib/parser_spec.rb", [], ["x = 1", "y = 2"])) == ["heuristic/tests-weakened"]
 
 
 def test_a_breaking_change_is_read_from_the_pr_text_not_the_code():

@@ -21,11 +21,20 @@ AREAS: dict[str, tuple[str, ...]] = {
     "dependency": ("package.json", "package-lock", "requirements", "poetry.lock", "pyproject"),
 }
 
-# A test file or folder, which areas() calls the "tests" area and triage counts
-# as tests. It names a whole folder or file name, so latest_release.py,
-# contest_entries.py and src/testimonials/ aren't tests, as substrings like
-# "test_" or "/test" would make them.
-TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)(/|$)|(^|/)test_[^/]+$|_test\.\w+$|\.(test|spec)\.\w+$")
+# A test file or folder, which triage counts as tests. It names a whole folder
+# or file name, so latest_release.py, contest_entries.py and src/testimonials/
+# aren't tests, as substrings like "test_" or "/test" would make them.
+_TEST_FOLDER = r"(^|/)(tests?|__tests__)(/|$)"
+_TEST_NAME = r"(^|/)test_[^/]+$|_test\.\w+$|\.(test|spec)\.\w+$"
+TEST_PATH = re.compile(rf"{_TEST_FOLDER}|(^|/)spec(/|$)|{_TEST_NAME}")
+
+# The "tests" area is narrower about spec/ folders: a file in one counts only
+# when it's named like a spec (spec/lib/parser_spec.rb). A spec/ folder often
+# holds specifications instead, such as spec/openapi.yaml or docs/spec/api.md,
+# and the area raises a high "tests weakened" finding when a file in it
+# shrinks. Triage only takes a test as evidence the change was checked, so it
+# keeps the wider TEST_PATH.
+_TEST_AREA = re.compile(rf"{_TEST_FOLDER}|(^|/)spec/(.+/)?[^/]+_spec\.\w+$|{_TEST_NAME}")
 
 # The words of a path: runs of letters or of digits, split where camelCase
 # starts a new word (OAuth2Client.java: o, auth, 2, client, java).
@@ -49,8 +58,9 @@ def areas(path: str) -> list[str]:
     words = {word.lower() for word in _WORD.findall(path)}
     found = [name for name, markers in AREAS.items()
              if any(marker in words if marker.isalpha() else marker in lowered for marker in markers)]
-    # Last, so a test of an auth path is still explained as auth.
-    if TEST_PATH.search(lowered):
+    # Last, as it was when "tests" was an entry at the end of AREAS, so the
+    # order areas() returns doesn't change.
+    if _TEST_AREA.search(lowered):
         found.append("tests")
     return found
 
