@@ -114,6 +114,30 @@ def test_check_local_names_the_changes_it_didnt_read(repo):
 
 
 @needs_sdk
+def test_check_local_reads_no_name_from_an_edit_that_isnt_committed(repo):
+    # #249: the answer said it didn't read the uncommitted edit, while its finding came from that edit.
+    repo.git("checkout", "-q", "main")
+    (repo.path / ".stratum").mkdir()
+    (repo.path / ".stratum" / "policy.yml").write_text("checks:\n  unknown_names: true\n")
+    (repo.path / "pkg").mkdir()
+    (repo.path / "pkg" / "__init__.py").write_text("")
+    (repo.path / "pkg" / "utils.py").write_text("def helper():\n    return 1\n")
+    repo.git("add", ".")
+    repo.git("commit", "-q", "-m", "Add pkg")
+    repo.git("checkout", "-q", "-b", "names")
+    (repo.path / "pkg" / "users.py").write_text("from pkg.utils import helper\nx = helper()\n")
+    repo.git("add", ".")
+    repo.git("commit", "-q", "-m", "Use helper")
+    data = call("check_local", {"base": "main"}).structured_content
+    assert data["findings"] == [] and data["notes"] == []
+    (repo.path / "pkg" / "utils.py").write_text("def helper2():\n    return 1\n")  # not committed
+    data = call("check_local", {"base": "main"}).structured_content
+    assert data["findings"] == [] and data["uncommitted"] == ["pkg/utils.py"]
+    assert ("checks.unknown_names didn't run: they read the other modules from the working tree, where `pkg/utils.py` differs "
+            "from HEAD. Commit or stash it (new files too), and run it again.") in data["notes"]
+
+
+@needs_sdk
 def test_check_local_with_nothing_changed_or_a_bad_base(repo):
     repo.git("checkout", "-q", "main")
     data = call("check_local").structured_content
