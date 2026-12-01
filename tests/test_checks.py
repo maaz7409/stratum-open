@@ -349,6 +349,10 @@ def test_a_secret_in_a_docstring_is_still_found():
     ("db.ts", "await db.query(dedent`SELECT * FROM users WHERE id = ${id}`)"),
     ("db.ts", "await db.query(String.raw`SELECT * FROM users WHERE id = ${id}`)"),
     ("db.ts", "await db.query(mysql`SELECT * FROM users WHERE id = ${id}`)"),
+    # A raw-text helper inside a tag's ${...} puts its value in as text, not as a bind parameter.
+    ("db.ts", "await prisma.$queryRaw`SELECT * FROM ${Prisma.raw(table)} WHERE id = ${id}`"),
+    ("db.ts", "await sql`SELECT * FROM users WHERE id = ${sql.unsafe(x)}`"),
+    ("db.ts", "await db.execute(sql`SELECT * FROM users ORDER BY ${sql.raw(column)}`)"),
     # A tagged query joined to more text is still built from strings.
     ("db.ts", "await db.query(sql`SELECT * FROM users WHERE id = ${id}` + filter)"),
     ("db.go", 'db.Query(fmt.Sprintf("SELECT * FROM users WHERE name = \'%s\'", name))'),
@@ -369,6 +373,8 @@ def test_sql_built_from_strings_is_high(path, line):
     ("db.ts", "await db.execute(sql`UPDATE users SET name = ${name} WHERE id = ${id}`);"),
     ("db.ts", "await db.query(SQL`SELECT * FROM users WHERE id = ${id}`);"),
     ("db.ts", "const q = Prisma.sql`SELECT * FROM users WHERE id = ${id}`;"),
+    # Helpers that keep the values as bind parameters don't count as raw.
+    ("db.ts", "await prisma.$queryRaw`SELECT * FROM users WHERE id IN (${Prisma.join(ids)})`;"),
     ("db.py", 'print(f"Select a file from {folder}")'),
     ("db.py", 'log.info(f"Deleted from {table}: {count} rows")'),
     ("tests/test_db.py", 'cur.execute(f"SELECT * FROM users WHERE id = {user_id}")'),

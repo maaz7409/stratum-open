@@ -438,6 +438,18 @@ _FORMAT_CALL = re.compile(r"(?:Sprintf|String\.format|string\.Format|format)\s*\
 # are calls, so `${` in them still counts. The type arguments end at a `<` or `>` they can't pair, so
 # a line of `sql<sql<...` doesn't send each try to the end of the line.
 _SQL_TAG = re.compile(r"(?<![\w$])(?:sql|SQL|\$queryRaw|\$executeRaw)(?:\s*<(?:[^`<>]|<[^`<>]*>)*>)?\s*$")
+# A raw-text helper inside a tagged template's ${...}: Prisma.raw(x), sql.raw(x) (drizzle) and
+# sql.unsafe(x) (postgres.js) put x into the query as text, not as a bind parameter, so a template
+# that calls one is built from strings even behind a SQL tag.
+_SQL_RAW = re.compile(r"\b(?:raw|unsafe)\s*\(")
+
+
+def _calls_raw(body: str) -> bool:
+    """Whether any ${...} in a template body calls a raw-text helper. Each part after a `${` is
+    cut at its first `}` and searched once, so the work stays linear. A single regex such as
+    `\\$\\{[^}]*raw\\(` rescans to the next `}` from every `${`, which takes a tenth of a second
+    on a 5000-character line of `${${${`."""
+    return any(_SQL_RAW.search(part.split("}", 1)[0]) for part in body.split("${")[1:])
 
 
 def _sql(path: str, number: int, text: str, ext: str) -> list[Finding]:
@@ -447,7 +459,10 @@ def _sql(path: str, number: int, text: str, ext: str) -> list[Finding]:
         before, after = text[:start], text[end:]
         interpolated = (
             (_F_PREFIX.search(before) and "{" in body)
-            or (quote in ('"', "`", '"""') and "${" in body and not (quote == "`" and _SQL_TAG.search(before)))
+            or (
+                quote in ('"', "`", '"""') and "${" in body
+                and not (quote == "`" and _SQL_TAG.search(before) and not _calls_raw(body))
+            )
             or (ext == ".rb" and quote == '"' and "#{" in body)
             or (ext == ".php" and quote == '"' and re.search(r"\$[A-Za-z_]", body))
         )
