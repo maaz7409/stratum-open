@@ -401,6 +401,32 @@ def test_ignore_a_rule_and_help_and_bots(gh):
     assert handle(ctx, event, payload) is None
 
 
+def test_ignore_and_mute_take_the_first_word_as_the_rule_and_leave_the_reason(gh, tmp_path):
+    """A rule never has a space in it and a fingerprint is 12 hex digits, so
+    words after either on the line are the maintainer's reason, not part of
+    what's ignored or muted (#242)."""
+    ctx = context(gh, FakeModel(model_answer()))
+    review_pull(ctx, 7)
+    gh.permissions["mona"] = "write"
+    fp = finding_fingerprint(gh, "Dead code")
+    assert handle(ctx, *comment_event(f"/stratum ignore {fp} it's kept for the next release", login="mona")) == "ignore"
+    assert handle(ctx, *comment_event("/stratum ignore code/sql because the id is an int", login="mona")) == "ignore"
+    state = publish.State.decode(gh.issue_comments_[7][0]["body"])
+    assert state.ignored == [fp] and state.ignored_rules == ["code/sql"]
+    for title in ("Dead code", "SQL built from strings"):
+        thread = next(t for t in gh.threads if title in t["comments"][0]["body"])
+        assert thread["resolved"] and "Ignored on this PR." in thread["comments"][0]["body"]
+
+    storage = SQLiteStorage(str(tmp_path / "s.db"))
+    ctx = context(gh, FakeModel(model_answer()), storage=storage, feedback=True)
+    assert handle(ctx, *comment_event("/stratum mute code/sql too noisy for this repo", login="mona")) == "mute"
+    assert storage.muted_rules("acme/widget") == {"code/sql"}
+    assert gh.issue_comments_[7][-1]["body"] == "`code/sql` is muted for every PR in this repo, from the next review on."
+    assert handle(ctx, *comment_event("/stratum unmute code/sql - we fixed the noise", login="mona")) == "unmute"
+    assert storage.muted_rules("acme/widget") == set()
+    assert gh.issue_comments_[7][-1]["body"] == "`code/sql` is unmuted for every PR in this repo, from the next review on."
+
+
 def finding_fingerprint(gh, title):
     """The fingerprint in the hidden marker of the inline comment about `title`."""
     body = next(c["body"] for c in gh.review_comments_ if title in c["body"])

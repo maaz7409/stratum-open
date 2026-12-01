@@ -183,12 +183,13 @@ def learn(gh: GitHub, bot: str, *, lookback: int = 100) -> Learned:
         command = parse(comment.get("body") or "")
         if command and command[0] == "ignore" and command[1] and login and not publish._is_bot(comment, bot) and maintainer(login):
             number = _number(comment.get("issue_url"))
-            if FINGERPRINT.fullmatch(command[1].lower()):
-                root = by_fingerprint.get((number, command[1].lower()))
+            named = command[1].split()[0]  # the rest of the line is a reason, as handle() reads it
+            if FINGERPRINT.fullmatch(named.lower()):
+                root = by_fingerprint.get((number, named.lower()))
                 if root is not None:
                     votes[(root, login.lower())] = -1
                 continue  # not a rule, even when its comment is too old to be read
-            ignored.add((number, login.lower(), command[1]))
+            ignored.add((number, login.lower(), named))
 
     rules, findings = _Tally(), _Tally()
     for (comment_id, _), vote in votes.items():
