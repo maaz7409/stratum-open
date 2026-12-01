@@ -142,6 +142,46 @@ def test_without_a_base_it_compares_with_the_remotes_default_branch(repo):
 
 
 @needs_sdk
+def test_without_a_base_it_doesnt_compare_with_a_local_branch_behind_the_remote(repo):
+    # Someone else's PR, with a secret in it, is merged upstream after local
+    # main was last updated; this branch starts from origin/main and changes
+    # only README.md.
+    repo.git("checkout", "-q", "-b", "theirs", "main")
+    (repo.path / "theirs.py").write_text(f"{SECRET}\n")
+    repo.git("add", ".")
+    repo.git("commit", "-q", "-m", "Someone else's merged PR")
+    repo.git("update-ref", "refs/remotes/origin/main", "theirs")
+    repo.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    repo.git("checkout", "-q", "-b", "mine", "origin/main")
+    repo.git("branch", "-q", "-D", "theirs", "feature")
+    (repo.path / "README.md").write_text("more\n")
+    repo.git("add", ".")
+    repo.git("commit", "-q", "-m", "My change")
+    data = call("check_local").structured_content
+    assert (data["base"], data["files"], data["findings"]) == ("origin/main", 1, [])
+    assert data["notes"][0] == ("Compared with origin/main, the remote's default branch: no base was given, "
+                                "and the local main is 1 commit behind it.")
+    # Once local main has what origin/main has, or more, it's used again.
+    repo.git("branch", "-f", "main", "origin/main")
+    data = call("check_local").structured_content
+    assert (data["base"], data["files"], data["findings"]) == ("main", 1, [])
+    assert data["notes"][0] == "Compared with main, the remote's default branch: no base was given."
+    repo.git("checkout", "-q", "main")
+    (repo.path / "ahead.py").write_text("z = 1\n")
+    repo.git("add", ".")
+    repo.git("commit", "-q", "-m", "A commit on local main")
+    repo.git("checkout", "-q", "mine")
+    data = call("check_local").structured_content
+    assert (data["base"], data["files"], data["findings"]) == ("main", 1, [])  # main...HEAD: from where they meet
+    assert data["notes"][0] == "Compared with main, the remote's default branch: no base was given."
+    # origin/HEAD names a branch the remote no longer has: the local one is all there is.
+    repo.git("branch", "gone", "main")
+    repo.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone")
+    data = call("check_local").structured_content
+    assert data["base"] == "gone" and data["notes"][0] == "Compared with gone, the remote's default branch: no base was given."
+
+
+@needs_sdk
 def test_the_checks_that_build_the_code_dont_run(repo, monkeypatch):
     """Building runs the code (build scripts, macros, cgo): a read-only tool doesn't, and says so."""
     (repo.path / ".stratum").mkdir()
