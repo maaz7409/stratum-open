@@ -99,6 +99,24 @@ def test_a_push_reviews_only_what_changed_and_keeps_findings_until_their_code_ch
     assert sum("Dead code" in c["body"] for review in gh.reviews for c in review["comments"]) == 1
 
 
+def test_a_finding_on_a_blank_line_stays_open_when_a_push_leaves_its_file_alone(gh):
+    """Line 3 of app/users.py is the blank line after the imports. The model
+    put a finding there without quoting code, so it was saved with no code to
+    look up; that isn't the code changing."""
+    on_blank = [{"file": "app/users.py", "line": 3, "severity": "high", "category": "bug", "title": "Connection never closed",
+                 "detail": "get_user leaves the connection open on every path.", "fix": "Close it."}]
+    first = review_pull(context(gh, FakeModel(model_answer(findings=on_blank))), 7)
+    assert [(f.title, f.line_start) for f in first.findings if f.source == "model"] == [("Connection never closed", 3)]
+    gh.move_head(7, "b" * 40, DIFF + "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n"
+                                     "@@ -1,1 +1,2 @@\n # widget\n+More docs.\n")
+    gh.compare[("a" * 40, "b" * 40)] = ["README.md"]
+    model = FakeModel(model_answer(findings=[]))
+    second = review_pull(context(gh, model), 7)
+    assert not any("SELECT * FROM users" in user for _, user in model.prompts)  # app/users.py wasn't read again
+    assert [(f.title, f.line_start) for f in second.findings if f.source == "model"] == [("Connection never closed", 3)]
+    assert gh.resolved == [] and not any("Resolved" in body for _, body in gh.edited)
+
+
 def test_threads_close_even_when_github_refuses_to_resolve_them(gh):
     """GitHub won't let an Actions token resolve threads, even its own."""
     gh.refuse_resolve = True
