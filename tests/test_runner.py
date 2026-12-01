@@ -116,6 +116,58 @@ def test_threads_close_even_when_github_refuses_to_resolve_them(gh):
     assert len(gh.edited) == edits
 
 
+DEAD_CODE = [{"file": "app/users.py", "code": '    print("unreachable")', "line": 7, "severity": "medium", "category": "bug",
+              "title": "Dead code", "detail": "This line never runs.", "fix": "Remove it."}]
+SQL_TITLE, DEAD_TITLE = "**High · security:** SQL built from strings", "**Medium · bug:** Dead code"
+
+
+def open_titles(gh):
+    return [t["comments"][0]["body"].split("\n")[0] for t in gh.threads if publish.is_open(t, BOT)]
+
+
+def test_a_thread_closed_in_a_review_frees_its_place_under_max_inline_comments(gh):
+    """The SQL thread this review closes isn't open any more, so the new
+    finding is posted inline now, not on some later review."""
+    policy = parse_policy("review:\n  max_inline_comments: 1\n")
+    review_pull(context(gh, FakeModel(model_answer(findings=[])), policy), 7)
+    assert open_titles(gh) == [SQL_TITLE]
+    gh.move_head(7, "b" * 40, FIXED)
+    gh.compare[("a" * 40, "b" * 40)] = ["app/users.py"]
+    review_pull(context(gh, FakeModel(model_answer(findings=DEAD_CODE)), policy), 7)
+    assert open_titles(gh) == [DEAD_TITLE]
+    assert any(publish.resolved_by_stratum(t, BOT) and "SQL built from strings" in t["comments"][0]["body"] for t in gh.threads)
+    reviews = len(gh.reviews)
+    review_pull(context(gh, FakeModel(), policy), 7)  # the same head again posts nothing more
+    assert len(gh.reviews) == reviews and open_titles(gh) == [DEAD_TITLE]
+
+
+def test_a_thread_that_stays_open_still_holds_its_place_under_max_inline_comments(gh):
+    policy = parse_policy("review:\n  max_inline_comments: 1\n")
+    review_pull(context(gh, FakeModel(model_answer(findings=[])), policy), 7)
+    gh.move_head(7, "b" * 40)  # the SQL is still there
+    gh.compare[("a" * 40, "b" * 40)] = ["app/users.py"]
+    review_pull(context(gh, FakeModel(model_answer(findings=DEAD_CODE)), policy), 7)
+    assert open_titles(gh) == [SQL_TITLE]
+    assert not any("Dead code" in c["body"] for review in gh.reviews for c in review["comments"])
+
+
+def test_a_thread_github_wouldnt_close_still_holds_its_place_under_max_inline_comments(gh):
+    from stratum_open.github.api import GitHubError
+
+    policy = parse_policy("review:\n  max_inline_comments: 1\n")
+    review_pull(context(gh, FakeModel(model_answer(findings=[])), policy), 7)
+    gh.move_head(7, "b" * 40, FIXED)
+    gh.compare[("a" * 40, "b" * 40)] = ["app/users.py"]
+
+    def refuse(comment_id, body):
+        raise GitHubError(403, "Resource not accessible by integration")
+
+    gh.edit_review_comment = refuse
+    review_pull(context(gh, FakeModel(model_answer(findings=DEAD_CODE)), policy), 7)
+    assert open_titles(gh) == [SQL_TITLE]
+    assert not any("Dead code" in c["body"] for review in gh.reviews for c in review["comments"])
+
+
 def test_same_head_costs_no_model_call(gh):
     review_pull(context(gh, FakeModel(model_answer())), 7)
     model = FakeModel()

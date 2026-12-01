@@ -317,7 +317,8 @@ def update_threads(gh: GitHub, number: int, threads: list[dict], gone: dict[str,
 
     The comment itself is edited to say it's closed, because GitHub refuses
     to let an Actions token resolve threads, even its own; resolving is tried
-    too, for tokens that may."""
+    too, for tokens that may. A thread closed here is closed in `threads`
+    too, so what the review does next with them counts it as closed."""
     closed = 0
     for thread in threads:
         fp = thread_fingerprint(thread, bot)
@@ -326,11 +327,16 @@ def update_threads(gh: GitHub, number: int, threads: list[dict], gone: dict[str,
         root = thread["comments"][0]
         body = _new_hint(root["body"])
         if fp in gone:
+            new_body = closed_body(body, gone[fp])
             try:
-                gh.edit_review_comment(root["id"], closed_body(body, gone[fp]))
+                gh.edit_review_comment(root["id"], new_body)
             except GitHubError as exc:
                 log(f"couldn't mark a finding's comment as closed: {exc}")
                 continue
+            # The caller goes on to use these threads in the same review
+            # (max_inline_comments counts the open ones), and GitHub's edit
+            # doesn't reach the list it fetched.
+            root["body"] = new_body
             closed += 1
             try:
                 gh.resolve_thread(thread["id"])
