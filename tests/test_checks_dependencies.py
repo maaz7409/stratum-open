@@ -168,7 +168,9 @@ def uv_member(source):
     ["[tool.uv.sources]", "acme-core = { workspace = true }"],
     ["[tool.uv.sources]", 'acme-core = { path = "../core", editable = true }'],
     ["[tool.uv.sources]", "acme-core.workspace = true"],
+    ["[tool.uv.sources]", 'acme-core.path = "../core"'],
     ["[tool.uv.sources.acme-core]", 'path = "../core"'],
+    ["[tool.uv.sources.acme-core]", "workspace = true"],
     ["[tool.uv.sources]", "Acme_Core = { workspace = true }"],
 ])
 def test_a_package_uv_takes_from_the_workspace_or_a_path_is_not_reported_or_looked_up(source):
@@ -189,13 +191,45 @@ def test_a_uv_source_counts_when_only_the_files_content_shows_it():
 
 @pytest.mark.parametrize("source", [
     'acme-core = { index = "internal" }',
-    'acme-core = { git = "https://github.com/acme/core" }',
     'acme-core = [{ path = "../core", marker = "sys_platform == \'linux\'" }, { index = "internal" }]',
     'other-pkg = { workspace = true }',
 ])
 def test_a_uv_source_that_isnt_local_leaves_the_package_reported(source):
     _, text = uv_member(["[tool.uv.sources]", source])
     assert new_names(text) == [("pypi", "acme-core", 6, True)]
+
+
+@pytest.mark.parametrize("source", [
+    ["[tool.uv.sources]", 'acme-core.index = "internal"'],
+    ["[tool.uv.sources.acme-core]", 'index = "internal"'],
+    ["[tool.uv.sources.acme-core]", 'git = "https://github.com/acme/core"'],
+])
+def test_a_uv_source_table_or_dotted_key_that_isnt_local_leaves_the_package_reported(source):
+    _, text = uv_member(source)
+    assert [name for _, name, _, _ in new_names(text)] == ["acme-core"]
+
+
+def test_a_uv_list_of_sources_written_as_an_array_of_tables_leaves_the_package_reported():
+    # [[tool.uv.sources.acme-core]] once per source is the same list as `acme-core = [{...}, {...}]`.
+    _, text = uv_member([
+        "[[tool.uv.sources.acme-core]]", 'git = "https://github.com/acme/core"', "marker = \"sys_platform == 'linux'\"", "",
+        "[[tool.uv.sources.acme-core]]", 'path = "../core"', "marker = \"sys_platform != 'linux'\"",
+    ])
+    assert new_names(text) == [("pypi", "acme-core", 6, True)]
+
+
+@pytest.mark.parametrize("source", [
+    ["[tool.uv.sources]", 'acme-core = { git = "https://github.com/acme/core" }'],
+    ["[tool.uv.sources]", 'acme-core.git = "https://github.com/acme/core"'],
+    ["[tool.uv.sources.acme-core]", 'git = "https://github.com/acme/core"'],
+    ["[tool.uv.sources.acme-core]", 'url = "https://example.com/acme_core-1.0.tar.gz"'],
+])
+def test_a_package_uv_takes_from_git_or_a_url_is_new_but_not_looked_up(source):
+    # As with `acme-core @ git+...`: uv doesn't download it from PyPI, so PyPI isn't asked.
+    _, text = uv_member(source)
+    assert new_names(text) == [("pypi", "acme-core", 6, False)]
+    lookup = FakeLookup({"acme-core": PackageInfo(exists=False)})
+    assert rules(check(text, lookup=lookup)) == ["deps/new"] and lookup.asked == []
 
 
 def test_a_requirement_from_a_file_url_is_local():
@@ -225,11 +259,24 @@ def test_an_extra_that_names_the_project_itself_is_not_a_dependency():
     assert [name for _, name, _, _ in new_names(groups)] == ["ruff"]
 
 
+@pytest.mark.parametrize("added", [
+    ['requires = ["acme-tools[test]"]'],
+    ["requires = [", '    "acme-tools[test]",', "]"],
+    ["[dependency-groups]", 'requires = ["acme-tools[test]"]'],
+])
+def test_an_extra_or_group_named_requires_that_names_the_project_is_not_a_dependency(added):
+    # Only `requires` in [build-system] holds build requirements.
+    lookup = FakeLookup({"acme-tools": PackageInfo(exists=False)})
+    assert check(diff("pyproject.toml", added, context=EXTRAS), lookup=lookup) == [] and lookup.asked == []
+
+
 def test_the_projects_own_name_in_build_requires_still_comes_from_the_registry():
     # pip builds in an isolated environment and installs build requirements from the
     # index, so a project that builds with an earlier release of itself downloads it.
     text = diff("pyproject.toml", ["[build-system]", 'requires = ["acme-tools>=0.9"]'], context=EXTRAS)
     assert new_names(text) == [("pypi", "acme-tools", 10, True)]
+    multi = diff("pyproject.toml", ["[build-system]", "requires = [", '    "acme-tools>=0.9",', "]"], context=EXTRAS)
+    assert new_names(multi) == [("pypi", "acme-tools", 11, True)]
 
 
 # ── package.json ─────────────────────────────────────────────────────────

@@ -425,7 +425,8 @@ _POETRY_TABLE = re.compile(r"tool\.poetry\.(?:dependencies|dev-dependencies|grou
 def _scan_pyproject(lines: list[tuple[int, str]]) -> list[Entry]:
     entries = []
     build: set[int] = set()  # indexes in entries of `[build-system] requires` items
-    local: set[str] = set()  # uv workspace and path sources, which may come after the dependency
+    sources: dict[str, str] = {}  # where [tool.uv.sources], which may come after the dependency, takes a package from
+    listed: set[str] = set()  # names with a [[tool.uv.sources.name]] list of sources
     project: str | None = None
     for number, text, table, array, key, value in _toml_lines(lines):
         if array is not None:
@@ -434,49 +435,66 @@ def _scan_pyproject(lines: list[tuple[int, str]]) -> list[Entry]:
             hidden = array == _HIDDEN
             if hidden or _pyproject_deps_array(table, array):
                 found = _strings_as_requirements(number, text, strict=hidden)
-                if array == "requires":
+                if array == "requires" and table in ("build-system", None):
                     build.update(range(len(entries), len(entries) + len(found)))
                 entries.extend(found)
             continue
         if key is None:
+            if table and table.startswith("tool.uv.sources.") and text.lstrip().startswith("[["):
+                # [[tool.uv.sources.name]] is a list of sources, one per marker: some may not be local.
+                listed.add(normalise(table.removeprefix("tool.uv.sources."), "pypi"))
             continue
         if value.lstrip().startswith("["):
             if _pyproject_deps_array(table, key):
                 found = _strings_as_requirements(number, value, strict=False)
-                if key == "requires":
+                if key == "requires" and table in ("build-system", None):
                     build.update(range(len(entries), len(entries) + len(found)))
                 entries.extend(found)
         elif table and _POETRY_TABLE.fullmatch(table) and key.lower() != "python":
             entries.append((number, key, _inline_source(value)))
         elif table == "project" and key == "name" and (quoted := _STRING.match(value.strip())):
             project = normalise(_quoted(quoted), "pypi")
-        elif name := _uv_local_source(table, key, value):
-            local.add(normalise(name, "pypi"))
-    # uv lists a workspace member or path package by its bare name and says
-    # where it comes from in [tool.uv.sources]. And a requirement that names
-    # the project itself, like `all = ["me[test,docs]"]`, pulls in its own
-    # extras; pip and uv don't download it. Build requirements are the
+        elif uv := _uv_source(table, key, value):
+            sources[normalise(uv[0], "pypi")] = uv[1]
+    # uv lists a package from the workspace, a path, git or a URL by its bare
+    # name and says where it comes from in [tool.uv.sources]. And a
+    # requirement that names the project itself, like `all = ["me[test,docs]"]`,
+    # pulls in its own extras; pip and uv don't download it. Build requirements are the
     # exception to that: they're installed from the index, even the project's
     # own name, into an isolated build environment.
+    for name in listed:
+        sources.pop(name, None)
     for index, (number, name, source) in enumerate(entries):
         key = normalise(name, "pypi")
-        if source == "registry" and (key in local or (key == project and index not in build)):
+        if source != "registry":
+            continue
+        if key in sources:
+            entries[index] = (number, name, sources[key])
+        elif key == project and index not in build:
             entries[index] = (number, name, "local")
     return entries
 
 
-def _uv_local_source(table: str | None, key: str, value: str) -> str | None:
+def _uv_source(table: str | None, key: str, value: str) -> tuple[str, str] | None:
     """The package a `[tool.uv.sources]` line takes from the workspace or a
-    path, in any of TOML's spellings: `name = { workspace = true }`,
+    path ("local") or from git or a URL ("remote"), and where it comes from,
+    in the usual spellings: `name = { workspace = true }`,
     `name.workspace = true`, or `path = ...` under `[tool.uv.sources.name]`.
-    A list of sources, one per marker, isn't read: some may not be local."""
+    An index is still the registry. A list of sources, one per marker, isn't
+    read: some may be the registry."""
     if table == "tool.uv.sources":
         if value.lstrip().startswith("{"):
-            return key if _inline_source(value) == "local" else None
+            source = _inline_source(value)
+            return (key, source) if source != "registry" else None
         name, _, field = key.rpartition(".")
-        return name if name and field in ("path", "workspace") else None
-    if table and table.startswith("tool.uv.sources.") and key in ("path", "workspace"):
-        return table.removeprefix("tool.uv.sources.")
+    elif table and table.startswith("tool.uv.sources."):
+        name, field = table.removeprefix("tool.uv.sources."), key
+    else:
+        return None
+    if name and field in ("path", "workspace"):
+        return name, "local"
+    if name and field in ("git", "url"):
+        return name, "remote"
     return None
 
 
