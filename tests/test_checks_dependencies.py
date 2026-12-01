@@ -152,6 +152,86 @@ def test_a_dependency_already_listed_elsewhere_in_the_file_is_not_new():
     assert [n for _, n, _, _ in new_names(text)] == ["pytest"]
 
 
+UV_MEMBER = ["[project]", 'name = "acme-api"', 'version = "0.1.0"', "dependencies = [", '    "fastapi>=0.110",']
+
+
+def uv_member(source):
+    """A uv workspace member's pyproject.toml whose `acme-core`, on line 6,
+    comes from `source`: its lines, and a diff that adds only line 6."""
+    lines = UV_MEMBER + ['    "acme-core",', "]", "", *source]
+    body = "".join(("+" if number == 6 else " ") + line + "\n" for number, line in enumerate(lines, 1))
+    head = f"diff --git a/pyproject.toml b/pyproject.toml\n--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -1,{len(lines) - 1} +1,{len(lines)} @@\n"
+    return lines, head + body
+
+
+@pytest.mark.parametrize("source", [
+    ["[tool.uv.sources]", "acme-core = { workspace = true }"],
+    ["[tool.uv.sources]", 'acme-core = { path = "../core", editable = true }'],
+    ["[tool.uv.sources]", "acme-core.workspace = true"],
+    ["[tool.uv.sources.acme-core]", 'path = "../core"'],
+    ["[tool.uv.sources]", "Acme_Core = { workspace = true }"],
+])
+def test_a_package_uv_takes_from_the_workspace_or_a_path_is_not_reported_or_looked_up(source):
+    # Internal packages usually aren't on PyPI, so a lookup would add deps/missing too.
+    lookup = FakeLookup({"acme-core": PackageInfo(exists=False)})
+    _, text = uv_member(source)
+    assert check(text, lookup=lookup) == [] and lookup.asked == []
+
+
+def test_a_uv_source_counts_when_only_the_files_content_shows_it():
+    lines, _ = uv_member(["[tool.uv.sources]", "acme-core = { workspace = true }"])
+    text = diff("pyproject.toml", ['    "acme-core",'], context=UV_MEMBER)
+    lookup = FakeLookup({})
+    assert check(text, lookup=lookup, contents={"pyproject.toml": "\n".join(lines) + "\n"}) == [] and lookup.asked == []
+    # Without the content the source isn't seen, so it's reported as before.
+    assert new_names(text) == [("pypi", "acme-core", 6, True)]
+
+
+@pytest.mark.parametrize("source", [
+    'acme-core = { index = "internal" }',
+    'acme-core = { git = "https://github.com/acme/core" }',
+    'acme-core = [{ path = "../core", marker = "sys_platform == \'linux\'" }, { index = "internal" }]',
+    'other-pkg = { workspace = true }',
+])
+def test_a_uv_source_that_isnt_local_leaves_the_package_reported(source):
+    _, text = uv_member(["[tool.uv.sources]", source])
+    assert new_names(text) == [("pypi", "acme-core", 6, True)]
+
+
+def test_a_requirement_from_a_file_url_is_local():
+    lines = ["[project]", 'name = "acme-api"', "dependencies = [", '    "fastapi>=0.110",']
+    pdm = diff("pyproject.toml", ['    "acme-core @ file:///${PROJECT_ROOT}/packages/core",'], context=lines)
+    lookup = FakeLookup({})
+    assert check(pdm, lookup=lookup) == [] and lookup.asked == []
+    assert new_names(diff("requirements.txt", ["acme-core @ FILE:///srv/wheels/acme_core-1.0-py3-none-any.whl"])) == []
+    # A git URL is still remote: new, but not from the registry.
+    (finding,) = check(diff("pyproject.toml", ['    "x @ git+https://github.com/me/x",'], context=lines))
+    assert finding.rule == "deps/new" and "from a git repository or URL" in finding.detail
+
+
+EXTRAS = ["[project]", 'name = "Acme.Tools"', 'version = "1.0.0"', 'dependencies = ["httpx>=0.27"]', "",
+          "[project.optional-dependencies]", 'test = ["pytest>=8"]', 'docs = ["sphinx>=7"]']
+
+
+def test_an_extra_that_names_the_project_itself_is_not_a_dependency():
+    lookup = FakeLookup({"acme-tools": PackageInfo(exists=False)})
+    assert check(diff("pyproject.toml", ['all = ["acme-tools[test,docs]"]'], context=EXTRAS), lookup=lookup) == []
+    assert lookup.asked == []
+    # Another package on the same line is still new.
+    text = diff("pyproject.toml", ['all = ["acme-tools[test,docs]", "other-pkg[x]"]'], context=EXTRAS)
+    assert new_names(text) == [("pypi", "other-pkg", 9, True)]
+    # So is a dependency group's reference to the project's extras.
+    groups = diff("pyproject.toml", ["[dependency-groups]", 'dev = ["acme_tools[test]", "ruff"]'], context=EXTRAS)
+    assert [name for _, name, _, _ in new_names(groups)] == ["ruff"]
+
+
+def test_the_projects_own_name_in_build_requires_still_comes_from_the_registry():
+    # pip builds in an isolated environment and installs build requirements from the
+    # index, so a project that builds with an earlier release of itself downloads it.
+    text = diff("pyproject.toml", ["[build-system]", 'requires = ["acme-tools>=0.9"]'], context=EXTRAS)
+    assert new_names(text) == [("pypi", "acme-tools", 10, True)]
+
+
 # ── package.json ─────────────────────────────────────────────────────────
 
 PACKAGE_JSON = """{

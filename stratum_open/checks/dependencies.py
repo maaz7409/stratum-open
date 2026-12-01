@@ -4,9 +4,12 @@ A dependency is new when its name is on an added line of a manifest, and on
 no removed line of any manifest of the same ecosystem nor on another line of
 the same file. So bumping a version, or moving a package between sections or
 files, doesn't count. Packages from a local path or a workspace aren't
-third-party and aren't reported; ones from git or a URL are, but get no
-registry or look-alike checks. Go's `// indirect` requirements are left out:
-they come with another module.
+third-party and aren't reported; that includes a `file:` URL, a package
+`[tool.uv.sources]` takes from the workspace or a path, and a pyproject.toml
+requirement that names the project itself (to pull in its own extras),
+except in `[build-system] requires`. Ones from git or a URL are reported,
+but get no registry or look-alike checks. Go's `// indirect` requirements
+are left out: they come with another module.
 
 Manifests are read line by line, so a line's section is known only when the
 diff (or the file's full content, from `contents`) shows the section's
@@ -335,7 +338,10 @@ def _requirement(text: str, strict: bool = False) -> tuple[str, str] | None:
         return None
     if strict and not (rest or match.group(2)):
         return None
-    return match.group(1), "remote" if rest.startswith("@") else "registry"
+    if rest.startswith("@"):
+        # A file: URL is a path on this machine (PDM writes one for a local package), not a download.
+        return match.group(1), "local" if re.match(r"@\s*file:", rest, re.IGNORECASE) else "remote"
+    return match.group(1), "registry"
 
 
 def _scan_requirements(lines: list[tuple[int, str]]) -> list[Entry]:
@@ -418,19 +424,60 @@ _POETRY_TABLE = re.compile(r"tool\.poetry\.(?:dependencies|dev-dependencies|grou
 
 def _scan_pyproject(lines: list[tuple[int, str]]) -> list[Entry]:
     entries = []
+    build: set[int] = set()  # indexes in entries of `[build-system] requires` items
+    local: set[str] = set()  # uv workspace and path sources, which may come after the dependency
+    project: str | None = None
     for number, text, table, array, key, value in _toml_lines(lines):
         if array is not None:
             # Inside a multi-line array: its items, if it's one of dependencies.
             # When even the array's key is hidden, only clear requirements count.
             hidden = array == _HIDDEN
             if hidden or _pyproject_deps_array(table, array):
-                entries.extend(_strings_as_requirements(number, text, strict=hidden))
-        elif key is not None and value.lstrip().startswith("["):
+                found = _strings_as_requirements(number, text, strict=hidden)
+                if array == "requires":
+                    build.update(range(len(entries), len(entries) + len(found)))
+                entries.extend(found)
+            continue
+        if key is None:
+            continue
+        if value.lstrip().startswith("["):
             if _pyproject_deps_array(table, key):
-                entries.extend(_strings_as_requirements(number, value, strict=False))
-        elif key is not None and table and _POETRY_TABLE.fullmatch(table) and key.lower() != "python":
+                found = _strings_as_requirements(number, value, strict=False)
+                if key == "requires":
+                    build.update(range(len(entries), len(entries) + len(found)))
+                entries.extend(found)
+        elif table and _POETRY_TABLE.fullmatch(table) and key.lower() != "python":
             entries.append((number, key, _inline_source(value)))
+        elif table == "project" and key == "name" and (quoted := _STRING.match(value.strip())):
+            project = normalise(_quoted(quoted), "pypi")
+        elif name := _uv_local_source(table, key, value):
+            local.add(normalise(name, "pypi"))
+    # uv lists a workspace member or path package by its bare name and says
+    # where it comes from in [tool.uv.sources]. And a requirement that names
+    # the project itself, like `all = ["me[test,docs]"]`, pulls in its own
+    # extras; pip and uv don't download it. Build requirements are the
+    # exception to that: they're installed from the index, even the project's
+    # own name, into an isolated build environment.
+    for index, (number, name, source) in enumerate(entries):
+        key = normalise(name, "pypi")
+        if source == "registry" and (key in local or (key == project and index not in build)):
+            entries[index] = (number, name, "local")
     return entries
+
+
+def _uv_local_source(table: str | None, key: str, value: str) -> str | None:
+    """The package a `[tool.uv.sources]` line takes from the workspace or a
+    path, in any of TOML's spellings: `name = { workspace = true }`,
+    `name.workspace = true`, or `path = ...` under `[tool.uv.sources.name]`.
+    A list of sources, one per marker, isn't read: some may not be local."""
+    if table == "tool.uv.sources":
+        if value.lstrip().startswith("{"):
+            return key if _inline_source(value) == "local" else None
+        name, _, field = key.rpartition(".")
+        return name if name and field in ("path", "workspace") else None
+    if table and table.startswith("tool.uv.sources.") and key in ("path", "workspace"):
+        return table.removeprefix("tool.uv.sources.")
+    return None
 
 
 def _strings_as_requirements(number: int, text: str, strict: bool) -> list[Entry]:
