@@ -699,3 +699,17 @@ def test_the_main_action_passes_triage_queue_to_the_review_step():
     assert action_yml["inputs"]["triage-queue"]["default"] == "true"  # a workflow without a queue job rebuilds it as before
     [review] = [step for step in action_yml["runs"]["steps"] if step.get("id") == "review"]
     assert review["env"]["STRATUM_TRIAGE_QUEUE"] == "${{ inputs.triage-queue }}"
+
+
+def test_ollama_starts_only_for_a_pr_the_review_wont_skip():
+    """#248: the early step reads the policy and says `skip=true` for a PR
+    the review step will skip (a draft, by default), so the cache and Ollama
+    steps don't restore or pull the model for nothing. When the early step
+    doesn't run (a comment command) or says nothing, they run as before."""
+    steps = {step.get("name"): step for step in workflow("action.yml")["runs"]["steps"]}
+    for name in ("Cache Ollama and the model", "Start Ollama"):
+        condition = steps[name]["if"]
+        assert "steps.need.outputs.model == 'true'" in condition
+        assert "steps.early.outputs.skip != 'true'" in condition
+    early = steps["Post the checks first"]
+    assert early["id"] == "early" and early["if"].startswith("steps.need.outputs.model == 'true'")
