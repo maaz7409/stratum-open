@@ -135,6 +135,12 @@ def test_check_local_reads_no_name_from_an_edit_that_isnt_committed(repo):
     assert data["findings"] == [] and data["uncommitted"] == ["pkg/utils.py"]
     assert ("checks.unknown_names didn't run: they read the other modules from the working tree, where `pkg/utils.py` differs "
             "from HEAD. Commit or stash it (new files too), and run it again.") in data["notes"]
+    # Mid-edit on the change's own file: the checks read it at HEAD, so they still run.
+    repo.git("checkout", "--", "pkg/utils.py")
+    (repo.path / "pkg" / "users.py").write_text("from pkg.utils import helper3\nx = helper3()\n")  # not committed
+    data = call("check_local", {"base": "main"}).structured_content
+    assert data["findings"] == [] and data["uncommitted"] == ["pkg/users.py"]
+    assert not any("didn't run" in note for note in data["notes"])
 
 
 @needs_sdk

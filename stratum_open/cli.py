@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Collection
 from pathlib import Path
 
 import requests
@@ -278,7 +279,7 @@ def local_review(base: str, *, make_model=model_from_policy, no_build: str = "",
     lookup = PackageLookup() if policy.dependencies.registry_lookup else None
     if staged and lookup is not None:
         lookup = _LookupBudget(lookup)
-    names_dir, notes = _name_checks_dir(policy, top, staged=staged)
+    names_dir, notes = _name_checks_dir(policy, top, staged=staged, read=set(contents))
     result = analyze(
         worktree=Worktree(top, no_build) if no_build else _local_worktree(policy, files, top, staged=staged),
         title="" if staged else _git(".", "log", "-1", "--format=%s").strip(),
@@ -360,7 +361,8 @@ class _LookupBudget:
                 f"(no network, or past the {self.seconds:g} s a staged review gives the lookups). The other checks ran."]
 
 
-def _name_checks_dir(policy: Policy, top: str, staged: bool = False) -> tuple[str | None, list[str]]:
+def _name_checks_dir(policy: Policy, top: str, staged: bool = False,
+                     read: Collection[str] = ()) -> tuple[str | None, list[str]]:
     """Where a local review's name checks (`checks.unknown_names`,
     `checks.removed_names`) read the modules a change doesn't touch: the
     working tree, which is what the review reads only if no Python file there
@@ -369,13 +371,18 @@ def _name_checks_dir(policy: Policy, top: str, staged: bool = False) -> tuple[st
     staged review it's the index. pre-commit stashes unstaged edits before a
     hook runs, but not files git doesn't track. A module that differs could
     hide a broken import, or report one that isn't, so then the checks don't
-    run (None), and the note says why."""
+    run (None), and the note says why. The changed files in `read` don't
+    count: the checks take those from the review's own copies, not the
+    working tree, so an edit to the change itself, the most common one, hides
+    nothing. A changed file past MAX_LOCAL_CONTENTS isn't in `read`, and is
+    read from the working tree, so it still counts."""
     if not (policy.checks.unknown_names or policy.checks.removed_names):
         return top, []
     status = _git_or_none(top, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", "*.py")
     # Each entry is `XY path`: X is the index against HEAD, Y the working tree against the index, and `??` a new file.
     columns = slice(1, 2) if staged else slice(0, 2)
-    differ = [entry[3:] for entry in (status or "").split("\0") if len(entry) > 3 and entry[columns].strip()]
+    differ = [entry[3:] for entry in (status or "").split("\0")
+              if len(entry) > 3 and entry[columns].strip() and entry[3:] not in read]
     if status is not None and not differ:
         return top, []
     from stratum_open.checks.tools import listed

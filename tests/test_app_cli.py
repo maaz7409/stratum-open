@@ -484,6 +484,11 @@ def test_review_local_skips_the_name_checks_when_the_working_tree_isnt_head(comm
     git("commit", "-q", "-am", "Use close")
     out, err = review()
     assert "pkg/users.py:1" in out and "`pkg/db.py` has no `close`" in out and "didn't run" not in err
+    # An edit to the change's own file that isn't committed hides nothing: the checks read it at HEAD.
+    (repo / "pkg" / "users.py").write_text("from pkg.db import close\n# wip\n")
+    out, err = review()
+    assert "pkg/users.py:1" in out and "`pkg/db.py` has no `close`" in out and "didn't run" not in err
+    git("checkout", "--", "pkg/users.py")
     (repo / "pkg" / "db.py").write_text("def connect():\n    pass\n\n\ndef close():\n    pass\n")
     out, err = review()
     assert "has no `close`" not in out and skipped in err
