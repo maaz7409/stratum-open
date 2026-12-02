@@ -557,10 +557,20 @@ def test_the_per_file_cap_keeps_the_first_few_when_no_finding_stands_out():
 
 
 def test_agreement_doesnt_rank_a_finding_above_a_more_severe_one():
+    # Medium, not low: review.min_severity drops a low finding before the cut, so it couldn't test the order.
     general = answer(findings=[dict(medium_on(i, title), severity="high") for i, title in enumerate(FOUR_MEDIUM_TITLES[:3], 1)]
-                     + [dict(medium_on(4, FOUR_MEDIUM_TITLES[3]), severity="low")])
-    result = run_four_medium(FakeModel(general, logic_answer(dict(medium_on(4, "Index stops one short"), severity="low"))), LOGIC)
+                     + [medium_on(4, FOUR_MEDIUM_TITLES[3])])
+    result = run_four_medium(FakeModel(general, logic_answer(medium_on(4, "Index stops one short"))), LOGIC)
     assert [(f.line_start, f.severity) for f in result.findings] == [(2, "high"), (3, "high"), (4, "high")]
+
+
+def test_the_agreed_copy_of_a_repeated_title_is_the_one_kept():
+    """The general pass says one thing on two lines and the logic pass agrees on the later one:
+    merging the title keeps the agreed copy, so its higher confidence isn't lost to the earlier line."""
+    general = answer(findings=[medium_on(1, "Off by one in index"), medium_on(4, "Off by one in index")])
+    result = run_four_medium(FakeModel(general, logic_answer(medium_on(4, "Index stops one short"))), LOGIC)
+    assert [(f.line_start, f.confidence) for f in result.findings] == [(5, 0.8)]
+    assert "line 2" in result.findings[0].detail
 
 
 def test_one_pass_saying_a_thing_twice_is_not_agreement():
