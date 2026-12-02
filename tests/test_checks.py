@@ -353,12 +353,34 @@ def test_a_secret_in_a_docstring_is_still_found():
     ("db.ts", "await prisma.$queryRaw`SELECT * FROM ${Prisma.raw(table)} WHERE id = ${id}`"),
     ("db.ts", "await sql`SELECT * FROM users WHERE id = ${sql.unsafe(x)}`"),
     ("db.ts", "await db.execute(sql`SELECT * FROM users ORDER BY ${sql.raw(column)}`)"),
+    # A `}` inside the ${...} (an object literal, destructuring) doesn't hide a raw helper after it.
+    ("db.ts", "await db.execute(sql`SELECT * FROM users ORDER BY "
+              "${sql.join(sorts.map(({ col }) => sql.raw(col)), sql.raw(', '))}`);"),
+    ("db.ts", "await prisma.$queryRaw`SELECT * FROM users ORDER BY ${order({ by }) && Prisma.raw(by)}`;"),
     # A tagged query joined to more text is still built from strings.
     ("db.ts", "await db.query(sql`SELECT * FROM users WHERE id = ${id}` + filter)"),
     ("db.go", 'db.Query(fmt.Sprintf("SELECT * FROM users WHERE name = \'%s\'", name))'),
 ])
 def test_sql_built_from_strings_is_high(path, line):
     assert only(run(diff(path, [line])), "code/sql").severity == "high"
+
+
+QUERY = "return db.prepare(sql`SELECT * FROM users WHERE name = '${name}'`).all();"
+
+
+@pytest.mark.parametrize("tag", [
+    "const sql = String.raw;",
+    "const sql = (strings, ...values) => strings.reduce((a, s, i) => a + values[i - 1] + s);",
+    "const sql = async (strings) => strings.join('');",
+    "function sql(strings, ...values) {",
+])
+def test_a_sql_tag_the_file_makes_itself_is_not_trusted(tag):
+    """A file's own `sql` tag builds a plain string, so its templates are built from strings."""
+    assert found([tag, QUERY], "db/users.ts") == [("code/sql", 2)]
+
+
+def test_a_sql_tag_from_a_driver_is_trusted():
+    assert found(["const sql = postgres(process.env.DATABASE_URL);", QUERY], "db/users.ts") == []
 
 
 @pytest.mark.parametrize("path,line", [
