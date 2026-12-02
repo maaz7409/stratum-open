@@ -384,6 +384,30 @@ def test_votes_deleted_with_data_delete_stay_deleted_after_the_next_push(fake_gi
     assert storage.rule_votes("acme/widget") == {"model:unknown-id": (0, 1)}
 
 
+def test_votes_deleted_with_everything_else_for_a_repo_stay_deleted_after_the_next_push(fake_github, make_context, fake_model, tmp_path):
+    # `data delete --repo R --all` leaves the App installed, so the next push reads the same reactions.
+    fake_github.add_pull(7, diff=DIFF)
+    voters = ["m0", "m1", "m2", "m3", "m4"]
+    fake_github.permissions.update({login: "write" for login in voters})
+    fake_model.queue(Response.ok(json_reply([finding("app/users.py", SQL_LINE, line=5)])))
+    db = str(tmp_path / "s.db")
+    storage = SQLiteStorage(db)
+    ctx = make_context(storage=storage, feedback=True)
+    from stratum_open.runner import review_pull
+    review_pull(ctx, 7)
+    comment = next(c for c in fake_github.inline_comments(7) if "Unknown id" in c["body"])
+    _react(fake_github, comment, [(login, "-1", _utc(-3600)) for login in voters])
+    assert collect_votes(ctx.gh, 7, fake_github.bot, storage) == 5
+    storage.unmute("acme/widget", "model:unknown-id")
+    assert collect_votes(ctx.gh, 7, fake_github.bot, storage) == 0
+
+    deleted = run_stratum(["data", "delete", "--db", db, "--repo", "acme/widget", "--all"], env={})
+    assert deleted.returncode == 0, deleted.stderr
+    assert collect_votes(ctx.gh, 7, fake_github.bot, storage) == 0
+    assert storage.rule_votes("acme/widget") == {}
+    assert storage.muted_rules("acme/widget") == set()
+
+
 def test_a_vote_taken_back_stops_counting(fake_github, make_context, fake_model, tmp_path):
     fake_github.add_pull(7, diff=DIFF)
     fake_github.permissions.update({"mona": "write", "hubot": "write"})

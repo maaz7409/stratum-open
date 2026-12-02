@@ -288,6 +288,18 @@ def test_delete_repo_removes_every_row_for_the_repo(storage):
     assert storage.delete_repo("octo/WIDGETS") == 6
     assert counts(storage) == {table: 0 for table in TABLES}
     assert counts(storage, OTHER) == {"reviews": 1, "findings": 2, "jobs": 1, "votes": 1, "mutes": 1, "vote_resets": 0}
+    assert storage.vote_resets(REPO) == {}  # an uninstall leaves nothing
+
+
+def test_deleting_a_repo_by_hand_leaves_its_votes_reset(storage):
+    """`data delete --repo R --all`: the App is still installed, and the 👍/👎 are still on GitHub."""
+    storage.record_vote(REPO, "rule", "fp1", 1, "alice", -1)
+    storage.unmute(REPO, "noisy")
+    assert storage.delete_repo(REPO, reset_votes=True) == 2  # the vote and the old reset; the new one isn't counted
+    [row] = storage.export(REPO)["vote_resets"]
+    assert (row["repo"], row["rule"]) == ("octo/widgets", "")
+    assert set(storage.vote_resets(REPO)) == {""} and storage.vote_resets(OTHER) == {}
+    assert storage.rule_votes(REPO) == {}
 
 
 def test_export_covers_every_table(tmp_path):

@@ -546,7 +546,8 @@ def _data(args) -> int:
     elif args.feedback:
         print(f"Deleted {storage.delete_feedback(args.repo)} vote and mute row(s).")
     elif args.all and args.repo:
-        print(f"Deleted {storage.delete_repo(args.repo)} row(s) for {args.repo}.")
+        # The repo stays installed, so the votes still on GitHub mustn't come back with the next push.
+        print(f"Deleted {storage.delete_repo(args.repo, reset_votes=True)} row(s) for {args.repo}.")
     else:
         sys.exit("Say what to delete: --repo R --pr N, --feedback [--repo R], or --repo R --all.")
     return 0

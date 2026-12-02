@@ -159,8 +159,12 @@ class Storage(Protocol):
         votes too, so they aren't read back from GitHub; the count is of
         rows deleted."""
 
-    def delete_repo(self, repo: str) -> int:
-        """Every row for the repo, for an uninstall."""
+    def delete_repo(self, repo: str, *, reset_votes: bool = False) -> int:
+        """Every row for the repo, for an uninstall. With `reset_votes`
+        (`data delete --repo R --all`), one vote_resets row for every rule in
+        the repo is left in their place, so the 👍/👎 still on GitHub aren't
+        stored again by the next push; an uninstall leaves no row. The count
+        is of rows deleted."""
 
     def export(self, repo: str) -> dict[str, list[dict]]:
         """Every row held for a repo, table by table."""
@@ -209,7 +213,7 @@ class NullStorage:
     def delete_feedback(self, repo: str | None = None) -> int:
         return 0
 
-    def delete_repo(self, repo: str) -> int:
+    def delete_repo(self, repo: str, *, reset_votes: bool = False) -> int:
         return 0
 
     def export(self, repo: str) -> dict[str, list[dict]]:
@@ -396,12 +400,16 @@ class SQLiteStorage:
             db.execute("INSERT OR REPLACE INTO vote_resets (repo, rule, reset_at) VALUES (?, '', ?)", (scope[0] or "", _stamp()))
         return deleted
 
-    def delete_repo(self, repo: str) -> int:
+    def delete_repo(self, repo: str, *, reset_votes: bool = False) -> int:
         key = (_repo(repo),)
         with self._tx() as db:
             deleted = db.execute("DELETE FROM findings WHERE review_id IN (SELECT id FROM reviews WHERE repo = ?)", key).rowcount
             for statement in _DELETE_REPO:
                 deleted += db.execute(statement, key).rowcount
+            if reset_votes:
+                # As for delete_feedback: the reactions are still on GitHub. Not on an uninstall,
+                # which must leave nothing; a reinstall reads them again.
+                db.execute("INSERT INTO vote_resets (repo, rule, reset_at) VALUES (?, '', ?)", (key[0], _stamp()))
         return deleted
 
     def export(self, repo: str) -> dict[str, list[dict]]:
