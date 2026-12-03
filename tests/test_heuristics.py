@@ -36,8 +36,8 @@ def test_tests_that_lose_more_than_they_gain():
     for path in ("spec/openapi.yaml", "docs/spec/api.md", "spec/README.md"):
         assert rules(diff(path, [], ["x = 1", "y = 2"])) == [], path
     assert rules(diff("spec/lib/parser_spec.rb", [], ["x = 1", "y = 2"])) == ["heuristic/tests-weakened"]
-    # Django's tests.py and a *_tests/ folder are still test files, as they were before #246.
-    for path in ("polls/tests.py", "integration_tests/api.rs"):
+    # Django's tests.py, a *_tests/ folder and a *_tests file are still test files, as they were before #246.
+    for path in ("polls/tests.py", "integration_tests/api.rs", "app/user_tests.py", "src/parser_tests.cpp"):
         assert rules(diff(path, [], ["x = 1", "y = 2"])) == ["heuristic/tests-weakened"], path
 
 

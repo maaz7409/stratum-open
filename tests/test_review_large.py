@@ -84,9 +84,10 @@ def test_a_test_marker_names_a_whole_test_file_or_folder():
                  "Tests/AppTests.swift"):
         assert areas.areas(path) == ["tests"], path
     # Test files the old substring markers found, which the area still counts: Django's tests.py, a
-    # *_tests/ folder, and a file named after a test, such as a Jest snapshot.
+    # *_tests/ folder, a *_tests file, and a file named after a test, such as a Jest snapshot.
     for path in ("polls/tests.py", "tests.py", "test.py", "integration_tests/api.rs", "e2e_tests/checkout.py",
-                 "unit_test/foo.cpp", "src/components/__snapshots__/Button.test.tsx.snap"):
+                 "unit_test/foo.cpp", "app/user_tests.py", "src/parser_tests.cpp", "lib/foo_tests.rs",
+                 "src/components/__snapshots__/Button.test.tsx.snap"):
         assert areas.areas(path) == ["tests"], path
     assert areas.areas("tests/test_auth.py") == ["auth", "tests"]  # still last, after the area it tests
 
